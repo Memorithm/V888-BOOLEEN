@@ -115,10 +115,7 @@ impl ExactSequentialCache {
     /// mutating state; repeated indices use their last requested value.
     /// Every affected gate is evaluated at most once in topological order.
     /// Returns the number of evaluated gates, including input roots.
-    pub fn update_inputs_atomic(
-        &mut self,
-        changes: &[(usize, bool)],
-    ) -> Result<usize, CacheError> {
+    pub fn update_inputs_atomic(&mut self, changes: &[(usize, bool)]) -> Result<usize, CacheError> {
         if changes.iter().any(|(index, _)| *index >= self.inputs.len()) {
             return Err(CacheError::InvalidInput);
         }
@@ -264,7 +261,8 @@ impl ExactSequentialCache {
             && bucket.cone_gates == cone.len()
             && policy.choice == EngineChoice::Incremental;
         if admitted {
-            self.update_inputs_atomic(changes).map(|count| (count, true))
+            self.update_inputs_atomic(changes)
+                .map(|count| (count, true))
         } else {
             for (input, value) in final_values {
                 self.inputs[input] = value;
@@ -303,7 +301,10 @@ impl ExactSequentialCache {
                 Gate::Xor(a, b) => reference[a] ^ reference[b],
             };
         }
-        if required_outputs.iter().any(|&(i, expected)| reference[i] != expected) {
+        if required_outputs
+            .iter()
+            .any(|&(i, expected)| reference[i] != expected)
+        {
             return Err(CacheError::OutputMismatch);
         }
         let changed = candidate_inputs != self.inputs;
@@ -328,16 +329,21 @@ mod tests {
     #[test]
     fn independent_full_oracle_after_reconvergent_interventions() {
         let gates = vec![
-            Gate::Input(0), Gate::Input(1), Gate::Not(0),
-            Gate::And(0, 1), Gate::Xor(2, 3),
-            Gate::And(4, 1), Gate::Xor(5, 3),
+            Gate::Input(0),
+            Gate::Input(1),
+            Gate::Not(0),
+            Gate::And(0, 1),
+            Gate::Xor(2, 3),
+            Gate::And(4, 1),
+            Gate::Xor(5, 3),
         ];
         let mut incremental = ExactSequentialCache::new(gates.clone(), vec![false, false]).unwrap();
         for (input, value) in [(0, true), (1, true), (0, false), (1, false), (0, true)] {
             let evaluated = incremental.update_input(input, value).unwrap();
             assert!(evaluated > 0 && evaluated <= gates.len());
             // Separate construction and complete evaluation on every step.
-            let full = ExactSequentialCache::new(gates.clone(), incremental.inputs().to_vec()).unwrap();
+            let full =
+                ExactSequentialCache::new(gates.clone(), incremental.inputs().to_vec()).unwrap();
             assert_eq!(incremental.values(), full.values());
         }
     }
@@ -414,9 +420,14 @@ mod tests {
     #[test]
     fn atomic_batch_matches_independent_scalar_full_oracle() {
         let gates = vec![
-            Gate::Input(0), Gate::Input(1), Gate::Input(2),
-            Gate::Xor(0, 1), Gate::And(3, 2), Gate::Not(3),
-            Gate::Xor(4, 5), Gate::And(6, 3),
+            Gate::Input(0),
+            Gate::Input(1),
+            Gate::Input(2),
+            Gate::Xor(0, 1),
+            Gate::And(3, 2),
+            Gate::Not(3),
+            Gate::Xor(4, 5),
+            Gate::And(6, 3),
         ];
         let mut cache = ExactSequentialCache::new(gates.clone(), vec![false; 3]).unwrap();
         for changes in [
@@ -440,7 +451,10 @@ mod tests {
         }
         let previous_inputs = cache.inputs().to_vec();
         let previous_values = cache.values().to_vec();
-        assert_eq!(cache.update_inputs_atomic(&[(0, true), (3, true)]), Err(CacheError::InvalidInput));
+        assert_eq!(
+            cache.update_inputs_atomic(&[(0, true), (3, true)]),
+            Err(CacheError::InvalidInput)
+        );
         assert_eq!(cache.inputs(), previous_inputs);
         assert_eq!(cache.values(), previous_values);
         assert_eq!(cache.update_inputs_atomic(&[]), Ok(0));
@@ -449,9 +463,14 @@ mod tests {
     #[test]
     fn verified_sequential_batches_match_independent_full_oracle() {
         let gates = vec![
-            Gate::Input(0), Gate::Input(1), Gate::Input(2),
-            Gate::Xor(0, 1), Gate::And(3, 2), Gate::Not(3),
-            Gate::Xor(4, 5), Gate::And(6, 3),
+            Gate::Input(0),
+            Gate::Input(1),
+            Gate::Input(2),
+            Gate::Xor(0, 1),
+            Gate::And(3, 2),
+            Gate::Not(3),
+            Gate::Xor(4, 5),
+            Gate::And(6, 3),
         ];
         let mut cache = ExactSequentialCache::new(gates.clone(), vec![false; 3]).unwrap();
         for changes in [
@@ -475,7 +494,10 @@ mod tests {
             assert_eq!(cache.values(), oracle);
         }
         let previous = cache.values().to_vec();
-        assert_eq!(cache.update_inputs_verified(&[(3, true)]), Err(CacheError::InvalidInput));
+        assert_eq!(
+            cache.update_inputs_verified(&[(3, true)]),
+            Err(CacheError::InvalidInput)
+        );
         assert_eq!(cache.values(), previous);
     }
 
@@ -528,7 +550,8 @@ mod tests {
         let mut cache = ExactSequentialCache::new(
             vec![Gate::Input(0), Gate::Not(0), Gate::Xor(0, 1)],
             vec![false],
-        ).unwrap();
+        )
+        .unwrap();
         cache.values[2] = !cache.values[2];
         let (_, exact) = cache.update_inputs_verified(&[]).unwrap();
         assert!(!exact);
@@ -536,31 +559,43 @@ mod tests {
         assert_eq!(cache.update_inputs_verified(&[]), Ok((0, true)));
     }
 
-
     #[test]
     fn calibrated_dispatch_is_exact_and_fails_closed_on_unseen_cones() {
         use crate::fourier5_measured_dispatch::{BucketPolicy, ConeBucket, EngineChoice};
         let gates = vec![
-            Gate::Input(0), Gate::Input(1), Gate::And(0, 1),
-            Gate::Not(2), Gate::Xor(2, 3),
+            Gate::Input(0),
+            Gate::Input(1),
+            Gate::And(0, 1),
+            Gate::Not(2),
+            Gate::Xor(2, 3),
         ];
         let mut cache = ExactSequentialCache::new(gates.clone(), vec![false; 2]).unwrap();
         let policy = BucketPolicy {
-            bucket: ConeBucket { gates: 5, cone_gates: 4, accepted: true },
+            bucket: ConeBucket {
+                gates: 5,
+                cone_gates: 4,
+                accepted: true,
+            },
             choice: EngineChoice::Incremental,
             pairs: 3,
             full_total_ns: 300,
             incremental_total_ns: 100,
         };
         // Input 0 reaches four gates (0, 2, 3, 4).
-        let (_, incremental) = cache.update_inputs_calibrated(&[(0, true)], &policy).unwrap();
+        let (_, incremental) = cache
+            .update_inputs_calibrated(&[(0, true)], &policy)
+            .unwrap();
         assert!(incremental);
         // Input 1 reaches four gates too; unchanged AND prunes descendants.
-        let (_, incremental) = cache.update_inputs_calibrated(&[(1, true)], &policy).unwrap();
+        let (_, incremental) = cache
+            .update_inputs_calibrated(&[(1, true)], &policy)
+            .unwrap();
         assert!(incremental);
         let mut rejected = policy;
         rejected.bucket.cone_gates = 2;
-        let (_, incremental) = cache.update_inputs_calibrated(&[(0, false)], &rejected).unwrap();
+        let (_, incremental) = cache
+            .update_inputs_calibrated(&[(0, false)], &rejected)
+            .unwrap();
         assert!(!incremental);
         let mut oracle = vec![false; gates.len()];
         for (i, gate) in gates.iter().enumerate() {
@@ -573,23 +608,42 @@ mod tests {
         }
         assert_eq!(cache.values(), oracle);
         let before = cache.values().to_vec();
-        assert_eq!(cache.update_inputs_calibrated(&[(2, true)], &policy), Err(CacheError::InvalidInput));
+        assert_eq!(
+            cache.update_inputs_calibrated(&[(2, true)], &policy),
+            Err(CacheError::InvalidInput)
+        );
         assert_eq!(cache.values(), before);
     }
 
     #[test]
     fn guarded_sequential_commit_and_rejection_match_independent_oracle() {
-        let gates = vec![Gate::Input(0), Gate::Input(1), Gate::Xor(0, 1), Gate::Not(2)];
+        let gates = vec![
+            Gate::Input(0),
+            Gate::Input(1),
+            Gate::Xor(0, 1),
+            Gate::Not(2),
+        ];
         let mut cache = ExactSequentialCache::new(gates, vec![false, false]).unwrap();
         let before = cache.values().to_vec();
-        assert_eq!(cache.update_inputs_guarded(&[(0, true)], &[(3, true)]), Err(CacheError::OutputMismatch));
+        assert_eq!(
+            cache.update_inputs_guarded(&[(0, true)], &[(3, true)]),
+            Err(CacheError::OutputMismatch)
+        );
         assert_eq!(cache.inputs(), &[false, false]);
         assert_eq!(cache.values(), before);
-        assert_eq!(cache.update_inputs_guarded(&[(0, true), (1, true)], &[(2, false), (3, true)]), Ok(4));
+        assert_eq!(
+            cache.update_inputs_guarded(&[(0, true), (1, true)], &[(2, false), (3, true)]),
+            Ok(4)
+        );
         assert_eq!(cache.values(), &[true, true, false, true]);
-        assert_eq!(cache.update_inputs_guarded(&[(0, false)], &[(4, true)]), Err(CacheError::InvalidOutput));
-        assert_eq!(cache.update_inputs_guarded(&[(2, false)], &[]), Err(CacheError::InvalidInput));
+        assert_eq!(
+            cache.update_inputs_guarded(&[(0, false)], &[(4, true)]),
+            Err(CacheError::InvalidOutput)
+        );
+        assert_eq!(
+            cache.update_inputs_guarded(&[(2, false)], &[]),
+            Err(CacheError::InvalidInput)
+        );
         assert_eq!(cache.inputs(), &[true, true]);
     }
-
 }

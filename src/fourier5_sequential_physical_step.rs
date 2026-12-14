@@ -1040,7 +1040,6 @@ mod epoch_quarantine_tests {
     }
 }
 
-
 /// Strict measured routing accounting for heterogeneous sequential workloads.
 /// A missing process-wide peak, invalid timing, mismatched oracle, or memory
 /// excess forces Full. TEST/OOD may be evaluated here but MUST NOT calibrate
@@ -1074,8 +1073,7 @@ impl<T> SequentialBatch<T> {
                     .vm_hwm_kib
                     .is_some_and(|peak| peak > 0 && peak <= max_vmhwm_kib);
             let oracle_ok = c.same_output && c.same_decision;
-            let incremental_total = u128::from(c.incremental_ns)
-                + u128::from(c.cache_update_ns);
+            let incremental_total = u128::from(c.incremental_ns) + u128::from(c.cache_update_ns);
             let cost_ok = c.full_ns > 0
                 && c.incremental_ns > 0
                 && c.cache_update_ns > 0
@@ -1110,7 +1108,13 @@ impl<T> SequentialBatch<T> {
 mod bounded_routing_tests {
     use super::*;
 
-    fn step(full: u64, incremental: u64, cache: u64, peak: Option<u64>, equal: bool) -> PairedStep<u8> {
+    fn step(
+        full: u64,
+        incremental: u64,
+        cache: u64,
+        peak: Option<u64>,
+        equal: bool,
+    ) -> PairedStep<u8> {
         PairedStep {
             verified_output: 1,
             cost: SequentialCost {

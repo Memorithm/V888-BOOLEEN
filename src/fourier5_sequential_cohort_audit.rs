@@ -61,11 +61,20 @@ pub fn audit(steps: &[Step]) -> Result<BTreeMap<(Split, u32), Totals>, AuditErro
         }
         let totals = result.entry((step.split, step.cone_bucket)).or_default();
         totals.count = totals.count.checked_add(1).ok_or(AuditError::Overflow)?;
-        totals.full_ns = totals.full_ns.checked_add(u128::from(step.full_ns)).ok_or(AuditError::Overflow)?;
-        totals.incremental_ns = totals.incremental_ns.checked_add(u128::from(step.incremental_refresh_ns)).ok_or(AuditError::Overflow)?;
+        totals.full_ns = totals
+            .full_ns
+            .checked_add(u128::from(step.full_ns))
+            .ok_or(AuditError::Overflow)?;
+        totals.incremental_ns = totals
+            .incremental_ns
+            .checked_add(u128::from(step.incremental_refresh_ns))
+            .ok_or(AuditError::Overflow)?;
         totals.peak_kib = totals.peak_kib.max(step.peak_kib);
         if step.incremental_refresh_ns >= step.full_ns {
-            totals.regressions = totals.regressions.checked_add(1).ok_or(AuditError::Overflow)?;
+            totals.regressions = totals
+                .regressions
+                .checked_add(1)
+                .ok_or(AuditError::Overflow)?;
         }
     }
     Ok(result)
@@ -76,9 +85,16 @@ mod tests {
     use super::*;
 
     fn step(cohort: u64, split: Split, bucket: u32, full: u64, incremental: u64) -> Step {
-        Step { cohort, split, cone_bucket: bucket, full_ns: full,
-            incremental_refresh_ns: incremental, peak_kib: 1024,
-            state_equal: true, cache_equal: true }
+        Step {
+            cohort,
+            split,
+            cone_bucket: bucket,
+            full_ns: full,
+            incremental_refresh_ns: incremental,
+            peak_kib: 1024,
+            state_equal: true,
+            cache_equal: true,
+        }
     }
 
     #[test]
@@ -103,21 +119,34 @@ mod tests {
     #[test]
     fn rejects_leakage_and_missing_oracle_evidence() {
         let a = step(9, Split::Valid, 0, 100, 50);
-        assert_eq!(audit(&[a, step(9, Split::Test, 1, 100, 50)]), Err(AuditError::SplitLeak));
-        assert_eq!(audit(&[Step { cache_equal: false, ..a }]), Err(AuditError::InvalidMeasurement));
-        assert_eq!(audit(&[Step { peak_kib: 0, ..a }]), Err(AuditError::InvalidMeasurement));
+        assert_eq!(
+            audit(&[a, step(9, Split::Test, 1, 100, 50)]),
+            Err(AuditError::SplitLeak)
+        );
+        assert_eq!(
+            audit(&[Step {
+                cache_equal: false,
+                ..a
+            }]),
+            Err(AuditError::InvalidMeasurement)
+        );
+        assert_eq!(
+            audit(&[Step { peak_kib: 0, ..a }]),
+            Err(AuditError::InvalidMeasurement)
+        );
     }
 
     #[test]
     fn large_integer_costs_do_not_wrap() {
-        let rows = [step(1, Split::Ood, 7, u64::MAX, u64::MAX - 1),
-                    step(2, Split::Ood, 7, u64::MAX, u64::MAX)];
+        let rows = [
+            step(1, Split::Ood, 7, u64::MAX, u64::MAX - 1),
+            step(2, Split::Ood, 7, u64::MAX, u64::MAX),
+        ];
         let totals = audit(&rows).unwrap()[&(Split::Ood, 7)];
         assert_eq!(totals.full_ns, 2 * u128::from(u64::MAX));
         assert_eq!(totals.regressions, 1);
     }
 }
-
 
 /// A negative result is retained as evidence instead of being discarded by
 /// the strict admission audit. A failed oracle can never authorize Incremental.
@@ -146,7 +175,10 @@ pub fn audit_negative_evidence(
             return Err(AuditError::InvalidMeasurement);
         }
         let evidence = output.entry((step.split, step.cone_bucket)).or_default();
-        evidence.observations = evidence.observations.checked_add(1).ok_or(AuditError::Overflow)?;
+        evidence.observations = evidence
+            .observations
+            .checked_add(1)
+            .ok_or(AuditError::Overflow)?;
         evidence.state_mismatches = evidence
             .state_mismatches
             .checked_add(u64::from(!step.state_equal))
@@ -171,15 +203,36 @@ mod negative_evidence_tests {
     #[test]
     fn independent_oracle_preserves_failures_in_each_held_out_split() {
         let rows = [
-            Step { cohort: 10, split: Split::Valid, cone_bucket: 1,
-                full_ns: 100, incremental_refresh_ns: 110, peak_kib: 42,
-                state_equal: false, cache_equal: true },
-            Step { cohort: 11, split: Split::Test, cone_bucket: 1,
-                full_ns: 100, incremental_refresh_ns: 50, peak_kib: 55,
-                state_equal: true, cache_equal: false },
-            Step { cohort: 12, split: Split::Ood, cone_bucket: 2,
-                full_ns: 100, incremental_refresh_ns: 100, peak_kib: 60,
-                state_equal: false, cache_equal: false },
+            Step {
+                cohort: 10,
+                split: Split::Valid,
+                cone_bucket: 1,
+                full_ns: 100,
+                incremental_refresh_ns: 110,
+                peak_kib: 42,
+                state_equal: false,
+                cache_equal: true,
+            },
+            Step {
+                cohort: 11,
+                split: Split::Test,
+                cone_bucket: 1,
+                full_ns: 100,
+                incremental_refresh_ns: 50,
+                peak_kib: 55,
+                state_equal: true,
+                cache_equal: false,
+            },
+            Step {
+                cohort: 12,
+                split: Split::Ood,
+                cone_bucket: 2,
+                full_ns: 100,
+                incremental_refresh_ns: 100,
+                peak_kib: 60,
+                state_equal: false,
+                cache_equal: false,
+            },
         ];
         assert_eq!(audit(&rows), Err(AuditError::InvalidMeasurement));
         let report = audit_negative_evidence(&rows).expect("valid physical observations");
@@ -194,12 +247,29 @@ mod negative_evidence_tests {
 
     #[test]
     fn disjointness_and_missing_measurements_fail_closed() {
-        let row = Step { cohort: 1, split: Split::Train, cone_bucket: 0,
-            full_ns: 5, incremental_refresh_ns: 6, peak_kib: 1,
-            state_equal: false, cache_equal: false };
-        assert_eq!(audit_negative_evidence(&[row, Step { split: Split::Test, ..row }]),
-            Err(AuditError::SplitLeak));
-        assert_eq!(audit_negative_evidence(&[Step { peak_kib: 0, ..row }]),
-            Err(AuditError::InvalidMeasurement));
+        let row = Step {
+            cohort: 1,
+            split: Split::Train,
+            cone_bucket: 0,
+            full_ns: 5,
+            incremental_refresh_ns: 6,
+            peak_kib: 1,
+            state_equal: false,
+            cache_equal: false,
+        };
+        assert_eq!(
+            audit_negative_evidence(&[
+                row,
+                Step {
+                    split: Split::Test,
+                    ..row
+                }
+            ]),
+            Err(AuditError::SplitLeak)
+        );
+        assert_eq!(
+            audit_negative_evidence(&[Step { peak_kib: 0, ..row }]),
+            Err(AuditError::InvalidMeasurement)
+        );
     }
 }

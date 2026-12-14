@@ -1,10 +1,16 @@
 //! Conservative runtime dispatch for synthetic sequential caches.
 //! VALID admission is supplied externally; TEST/OOD never calibrate here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EngineChoice { Full, Incremental }
+pub enum EngineChoice {
+    Full,
+    Incremental,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CacheEpoch { pub state_revision: u64, pub cache_revision: u64 }
+pub struct CacheEpoch {
+    pub state_revision: u64,
+    pub cache_revision: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConeAdmission {
@@ -64,9 +70,11 @@ pub fn choose(
 #[must_use]
 pub fn next_committed_epoch(current: u64) -> Option<CacheEpoch> {
     let revision = current.checked_add(1)?;
-    Some(CacheEpoch { state_revision: revision, cache_revision: revision })
+    Some(CacheEpoch {
+        state_revision: revision,
+        cache_revision: revision,
+    })
 }
-
 
 /// Evidence produced by the caller after an accepted sequential intervention.
 /// The canonical Full oracle must compare the *entire* state and cache, not
@@ -104,15 +112,26 @@ mod tests {
         Intervention {
             cone_bucket: bucket,
             changed_gates: gates,
-            cache_epoch: CacheEpoch { state_revision: state, cache_revision: cache },
+            cache_epoch: CacheEpoch {
+                state_revision: state,
+                cache_revision: cache,
+            },
             observed_peak_kib: Some(2048),
         }
     }
     #[test]
     fn independent_exhaustive_small_oracle() {
         let valid = [
-            ConeAdmission { valid_admitted: true, cone_bucket: 0, max_changed_gates: 2 },
-            ConeAdmission { valid_admitted: false, cone_bucket: 1, max_changed_gates: 4 },
+            ConeAdmission {
+                valid_admitted: true,
+                cone_bucket: 0,
+                max_changed_gates: 2,
+            },
+            ConeAdmission {
+                valid_admitted: false,
+                cone_bucket: 1,
+                max_changed_gates: 4,
+            },
         ];
         for state in 0..3 {
             for cache in 0..3 {
@@ -131,12 +150,30 @@ mod tests {
     }
     #[test]
     fn duplicate_buckets_missing_memory_and_stale_cache_reject() {
-        let entry = ConeAdmission { valid_admitted: true, cone_bucket: 0, max_changed_gates: 5 };
+        let entry = ConeAdmission {
+            valid_admitted: true,
+            cone_bucket: 0,
+            max_changed_gates: 5,
+        };
         let input = sample(1, 1, 0, 1);
         assert_eq!(choose(input, &[entry, entry], 1, 4096), EngineChoice::Full);
         assert_eq!(choose(input, &[], 1, 4096), EngineChoice::Full);
-        assert_eq!(choose(sample(1, 0, 0, 1), &[entry], 1, 4096), EngineChoice::Full);
-        assert_eq!(choose(Intervention { observed_peak_kib: None, ..input }, &[entry], 1, 4096), EngineChoice::Full);
+        assert_eq!(
+            choose(sample(1, 0, 0, 1), &[entry], 1, 4096),
+            EngineChoice::Full
+        );
+        assert_eq!(
+            choose(
+                Intervention {
+                    observed_peak_kib: None,
+                    ..input
+                },
+                &[entry],
+                1,
+                4096
+            ),
+            EngineChoice::Full
+        );
         assert_eq!(choose(input, &[entry], 1, 1024), EngineChoice::Full);
         assert_eq!(choose(input, &[entry], 1, 0), EngineChoice::Full);
     }
@@ -160,8 +197,12 @@ mod tests {
             vec![selected, other, other],
             vec![other, other, selected],
         ] {
-            let unique = table.iter().map(|a| a.cone_bucket)
-                .collect::<std::collections::HashSet<_>>().len() == table.len();
+            let unique = table
+                .iter()
+                .map(|a| a.cone_bucket)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                == table.len();
             let expected = if unique {
                 EngineChoice::Incremental
             } else {
@@ -171,7 +212,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn independent_truth_table_for_verified_sequential_commit() {
         for state_ok in [false, true] {
@@ -180,13 +220,19 @@ mod tests {
                     for state_revision in [6, 7, 8] {
                         for cache_revision in [6, 7, 8] {
                             let evidence = CommitEvidence {
-                                previous_epoch: CacheEpoch { state_revision, cache_revision },
+                                previous_epoch: CacheEpoch {
+                                    state_revision,
+                                    cache_revision,
+                                },
                                 full_state_equal: state_ok,
                                 canonical_cache_equal: cache_ok,
                                 cache_refresh_complete: refresh_ok,
                             };
-                            let expected = state_ok && cache_ok && refresh_ok
-                                && state_revision == 7 && cache_revision == 7;
+                            let expected = state_ok
+                                && cache_ok
+                                && refresh_ok
+                                && state_revision == 7
+                                && cache_revision == 7;
                             assert_eq!(
                                 commit_verified_epoch(7, evidence),
                                 expected.then_some(CacheEpoch {
@@ -213,11 +259,16 @@ mod tests {
 
     #[test]
     fn epoch_commit_is_atomic_and_overflow_checked() {
-        assert_eq!(next_committed_epoch(9), Some(CacheEpoch { state_revision: 10, cache_revision: 10 }));
+        assert_eq!(
+            next_committed_epoch(9),
+            Some(CacheEpoch {
+                state_revision: 10,
+                cache_revision: 10
+            })
+        );
         assert_eq!(next_committed_epoch(u64::MAX), None);
     }
 }
-
 
 /// A verified sequential transition owns its snapshots: no speculative mutation
 /// escapes when the incremental candidate differs from the independent Full
@@ -262,8 +313,7 @@ where
     }
     let next = next_committed_epoch(committed.epoch.state_revision)?;
     let (full_state, full_cache) = full(&committed.state, &committed.cache);
-    let (candidate_state, candidate_cache) =
-        incremental(&committed.state, &committed.cache);
+    let (candidate_state, candidate_cache) = incremental(&committed.state, &committed.cache);
     let equal = candidate_state == full_state && candidate_cache == full_cache;
     let (state, cache, path) = if equal {
         (candidate_state, candidate_cache, VerifiedPath::Incremental)
@@ -271,7 +321,11 @@ where
         (full_state, full_cache, VerifiedPath::FullFallback)
     };
     Some(VerifiedTransition {
-        snapshot: CanonicalSnapshot { state, cache, epoch: next },
+        snapshot: CanonicalSnapshot {
+            state,
+            cache,
+            epoch: next,
+        },
         path,
     })
 }
@@ -285,7 +339,10 @@ mod canonical_transaction_tests {
         let start = CanonicalSnapshot {
             state: vec![false, true],
             cache: vec![0_u8, 1],
-            epoch: CacheEpoch { state_revision: 4, cache_revision: 4 },
+            epoch: CacheEpoch {
+                state_revision: 4,
+                cache_revision: 4,
+            },
         };
         for corrupt_state in [false, true] {
             for corrupt_cache in [false, true] {
@@ -329,15 +386,31 @@ mod canonical_transaction_tests {
     fn stale_or_overflowed_epoch_never_invokes_either_engine() {
         use std::cell::Cell;
         for epoch in [
-            CacheEpoch { state_revision: 3, cache_revision: 2 },
-            CacheEpoch { state_revision: u64::MAX, cache_revision: u64::MAX },
+            CacheEpoch {
+                state_revision: 3,
+                cache_revision: 2,
+            },
+            CacheEpoch {
+                state_revision: u64::MAX,
+                cache_revision: u64::MAX,
+            },
         ] {
             let called = Cell::new(false);
-            let start = CanonicalSnapshot { state: 0_u8, cache: 0_u8, epoch };
+            let start = CanonicalSnapshot {
+                state: 0_u8,
+                cache: 0_u8,
+                epoch,
+            };
             let result = execute_verified_transition(
                 &start,
-                |_, _| { called.set(true); (1, 1) },
-                |_, _| { called.set(true); (1, 1) },
+                |_, _| {
+                    called.set(true);
+                    (1, 1)
+                },
+                |_, _| {
+                    called.set(true);
+                    (1, 1)
+                },
             );
             assert!(result.is_none());
             assert!(!called.get());
@@ -349,7 +422,10 @@ mod canonical_transaction_tests {
         let mut snapshot = CanonicalSnapshot {
             state: 0_u64,
             cache: 0_u64,
-            epoch: CacheEpoch { state_revision: 0, cache_revision: 0 },
+            epoch: CacheEpoch {
+                state_revision: 0,
+                cache_revision: 0,
+            },
         };
         for step in 1..=8_u64 {
             let result = execute_verified_transition(
@@ -366,13 +442,16 @@ mod canonical_transaction_tests {
             assert_eq!(result.snapshot.epoch.state_revision, step);
             assert_eq!(
                 result.path,
-                if step == 3 { VerifiedPath::FullFallback } else { VerifiedPath::Incremental }
+                if step == 3 {
+                    VerifiedPath::FullFallback
+                } else {
+                    VerifiedPath::Incremental
+                }
             );
             snapshot = result.snapshot;
         }
     }
 }
-
 
 /// Production dispatch: Full is invoked only when the frozen VALID policy
 /// rejects Incremental. Both engines return a *complete canonical* state/cache
@@ -403,7 +482,11 @@ where
         EngineChoice::Incremental => incremental(&committed.state, &committed.cache),
     };
     Some(VerifiedTransition {
-        snapshot: CanonicalSnapshot { state, cache, epoch: next },
+        snapshot: CanonicalSnapshot {
+            state,
+            cache,
+            epoch: next,
+        },
         path: match path {
             EngineChoice::Full => VerifiedPath::FullFallback,
             EngineChoice::Incremental => VerifiedPath::Incremental,
@@ -419,13 +502,24 @@ mod dispatched_transition_tests {
     #[test]
     fn independent_oracle_for_sequential_mixed_cones() {
         let admissions = [
-            ConeAdmission { valid_admitted: true, cone_bucket: 0, max_changed_gates: 2 },
-            ConeAdmission { valid_admitted: false, cone_bucket: 1, max_changed_gates: 9 },
+            ConeAdmission {
+                valid_admitted: true,
+                cone_bucket: 0,
+                max_changed_gates: 2,
+            },
+            ConeAdmission {
+                valid_admitted: false,
+                cone_bucket: 1,
+                max_changed_gates: 9,
+            },
         ];
         let mut snapshot = CanonicalSnapshot {
             state: 0_u64,
             cache: 0_u64,
-            epoch: CacheEpoch { state_revision: 0, cache_revision: 0 },
+            epoch: CacheEpoch {
+                state_revision: 0,
+                cache_revision: 0,
+            },
         };
         for step in 0..16_u64 {
             let full_called = Cell::new(false);
@@ -440,7 +534,10 @@ mod dispatched_transition_tests {
                 observed_peak_kib: Some(1024),
             };
             let result = execute_dispatched_transition(
-                &snapshot, intervention, &admissions, 2048,
+                &snapshot,
+                intervention,
+                &admissions,
+                2048,
                 |state, _| {
                     full_called.set(true);
                     (*state + 1, (*state + 1) * 7)
@@ -449,7 +546,8 @@ mod dispatched_transition_tests {
                     incremental_called.set(true);
                     (*state + 1, (*state + 1) * 7)
                 },
-            ).expect("valid sequential epoch");
+            )
+            .expect("valid sequential epoch");
             assert_eq!(incremental_called.get(), admissible);
             assert_eq!(full_called.get(), !admissible);
             assert_eq!(result.snapshot.state, step + 1);
@@ -463,44 +561,76 @@ mod dispatched_transition_tests {
     #[test]
     fn invalid_epochs_never_execute_and_missing_memory_falls_back() {
         for epoch in [
-            CacheEpoch { state_revision: 5, cache_revision: 4 },
-            CacheEpoch { state_revision: u64::MAX, cache_revision: u64::MAX },
+            CacheEpoch {
+                state_revision: 5,
+                cache_revision: 4,
+            },
+            CacheEpoch {
+                state_revision: u64::MAX,
+                cache_revision: u64::MAX,
+            },
         ] {
             let called = Cell::new(false);
-            let snapshot = CanonicalSnapshot { state: 1_u8, cache: 1_u8, epoch };
+            let snapshot = CanonicalSnapshot {
+                state: 1_u8,
+                cache: 1_u8,
+                epoch,
+            };
             let intervention = Intervention {
-                cone_bucket: 0, changed_gates: 0,
-                cache_epoch: epoch, observed_peak_kib: Some(100),
+                cone_bucket: 0,
+                changed_gates: 0,
+                cache_epoch: epoch,
+                observed_peak_kib: Some(100),
             };
             let outcome = execute_dispatched_transition(
-                &snapshot, intervention, &[], 200,
-                |_, _| { called.set(true); (2, 2) },
-                |_, _| { called.set(true); (2, 2) },
+                &snapshot,
+                intervention,
+                &[],
+                200,
+                |_, _| {
+                    called.set(true);
+                    (2, 2)
+                },
+                |_, _| {
+                    called.set(true);
+                    (2, 2)
+                },
             );
             assert!(outcome.is_none());
             assert!(!called.get());
         }
         let snapshot = CanonicalSnapshot {
-            state: 1_u8, cache: 1_u8,
-            epoch: CacheEpoch { state_revision: 2, cache_revision: 2 },
+            state: 1_u8,
+            cache: 1_u8,
+            epoch: CacheEpoch {
+                state_revision: 2,
+                cache_revision: 2,
+            },
         };
         let intervention = Intervention {
-            cone_bucket: 0, changed_gates: 0,
-            cache_epoch: snapshot.epoch, observed_peak_kib: None,
+            cone_bucket: 0,
+            changed_gates: 0,
+            cache_epoch: snapshot.epoch,
+            observed_peak_kib: None,
         };
         let result = execute_dispatched_transition(
-            &snapshot, intervention,
-            &[ConeAdmission { valid_admitted: true, cone_bucket: 0, max_changed_gates: 2 }],
+            &snapshot,
+            intervention,
+            &[ConeAdmission {
+                valid_admitted: true,
+                cone_bucket: 0,
+                max_changed_gates: 2,
+            }],
             200,
             |_, _| (3, 9),
             |_, _| panic!("incremental must not execute without memory evidence"),
-        ).expect("Full fallback");
+        )
+        .expect("Full fallback");
         assert_eq!(result.path, VerifiedPath::FullFallback);
         assert_eq!((result.snapshot.state, result.snapshot.cache), (3, 9));
         assert_eq!((snapshot.state, snapshot.cache), (1, 1));
     }
 }
-
 
 /// Periodic independent Full checkpoints for production-like sequential runs.
 /// An admitted Incremental step is verified at every `audit_interval`-th
@@ -671,7 +801,6 @@ mod checkpointed_transition_tests {
     }
 }
 
-
 /// Atomically verify a sequence of accepted synthetic interventions. Each
 /// candidate is evaluated against Full from the last canonical snapshot.
 /// No intermediate snapshot is published if any step fails or an epoch
@@ -711,7 +840,11 @@ where
         } else {
             (full_state, full_cache)
         };
-        current = CanonicalSnapshot { state, cache, epoch: next };
+        current = CanonicalSnapshot {
+            state,
+            cache,
+            epoch: next,
+        };
     }
     Some((current, fallbacks))
 }
@@ -726,7 +859,10 @@ mod verified_sequence_atomic_tests {
         let original = CanonicalSnapshot {
             state: 0_u64,
             cache: 0_u64,
-            epoch: CacheEpoch { state_revision: 10, cache_revision: 10 },
+            epoch: CacheEpoch {
+                state_revision: 10,
+                cache_revision: 10,
+            },
         };
         let (result, fallbacks) = execute_verified_sequence(
             &original,
@@ -741,11 +877,18 @@ mod verified_sequence_atomic_tests {
                 let next = state + (i as u64 % 3) + 1;
                 Some((next, if i == 2 || i == 6 { 0 } else { next * 7 }))
             },
-        ).unwrap();
+        )
+        .unwrap();
         let expected = (0..9_u64).fold(0_u64, |sum, i| sum + i % 3 + 1);
         assert_eq!(result.state, expected);
         assert_eq!(result.cache, expected * 7);
-        assert_eq!(result.epoch, CacheEpoch { state_revision: 19, cache_revision: 19 });
+        assert_eq!(
+            result.epoch,
+            CacheEpoch {
+                state_revision: 19,
+                cache_revision: 19
+            }
+        );
         assert_eq!(fallbacks, 2);
         assert_eq!((original.state, original.cache), (0, 0));
     }
@@ -755,10 +898,14 @@ mod verified_sequence_atomic_tests {
         let original = CanonicalSnapshot {
             state: 4_u8,
             cache: 8_u8,
-            epoch: CacheEpoch { state_revision: 1, cache_revision: 1 },
+            epoch: CacheEpoch {
+                state_revision: 1,
+                cache_revision: 1,
+            },
         };
         let result = execute_verified_sequence(
-            &original, 4,
+            &original,
+            4,
             |i, _, _| if i == 2 { None } else { Some((5, 10)) },
             |_, _, _| Some((5, 10)),
         );
@@ -774,9 +921,16 @@ mod verified_sequence_atomic_tests {
             ..original
         };
         let rejected = execute_verified_sequence(
-            &overflow, 2,
-            |_, _, _| { called.set(true); Some((5, 10)) },
-            |_, _, _| { called.set(true); Some((5, 10)) },
+            &overflow,
+            2,
+            |_, _, _| {
+                called.set(true);
+                Some((5, 10))
+            },
+            |_, _, _| {
+                called.set(true);
+                Some((5, 10))
+            },
         );
         assert!(rejected.is_none());
         assert!(!called.get());
