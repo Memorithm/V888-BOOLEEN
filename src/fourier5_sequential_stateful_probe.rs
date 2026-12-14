@@ -53,7 +53,9 @@ pub struct SequentialProbe<S> {
 }
 
 fn elapsed(start: Instant) -> u64 {
-    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX).max(1)
+    u64::try_from(start.elapsed().as_nanos())
+        .unwrap_or(u64::MAX)
+        .max(1)
 }
 
 /// Executes each mutation against the *previous committed Full state*.
@@ -85,7 +87,9 @@ where
         if gates == 0 || cone_gates > gates {
             return Err(SequenceError::InvalidCone);
         }
-        let next_revision = revision.checked_add(1).ok_or(SequenceError::RevisionOverflow)?;
+        let next_revision = revision
+            .checked_add(1)
+            .ok_or(SequenceError::RevisionOverflow)?;
         let mut input = canonical.clone();
         mutate(&mut input, index);
         let start = Instant::now();
@@ -124,7 +128,11 @@ where
         canonical = reference;
         revision = next_revision;
     }
-    Ok(SequentialProbe { canonical_state: canonical, revision, evidence })
+    Ok(SequentialProbe {
+        canonical_state: canonical,
+        revision,
+        evidence,
+    })
 }
 
 #[cfg(test)]
@@ -142,59 +150,117 @@ mod tests {
             |_| Ok(()),
             |s| Ok(*s * 2),
             |a, b| a == b,
-        ).unwrap();
+        )
+        .unwrap();
         let mut oracle = 0_i64;
         for index in 0..cones.len() {
             oracle = (oracle + (index + 1) as i64) * 2;
         }
         assert_eq!(result.canonical_state, oracle);
         assert_eq!(result.revision, 5);
-        assert!(result.evidence.iter().enumerate().all(|(i, e)| e.incremental_first == (i % 2 == 1) && e.output_equal && e.decision_equal && e.revision == (i + 1) as u64));
+        assert!(result
+            .evidence
+            .iter()
+            .enumerate()
+            .all(|(i, e)| e.incremental_first == (i % 2 == 1)
+                && e.output_equal
+                && e.decision_equal
+                && e.revision == (i + 1) as u64));
     }
 
     #[test]
     fn corrupt_incremental_never_commits() {
+        // Full commits 6, 21, 66; the second mutated input is 7, not 8.
         let result = run_sequential_probe(
-            1_u64, &[(20, 1), (20, 15), (20, 2)],
+            1_u64,
+            &[(20, 1), (20, 15), (20, 2)],
             |s, _| *s += 1,
             |s| Ok(*s * 3),
             |_| Ok(()),
-            |s| Ok(*s * 3 + u64::from(*s == 8)),
+            |s| Ok(*s * 3 + u64::from(*s == 7)),
             |a, b| a == b,
-        ).unwrap();
-        assert_eq!(result.canonical_state, 81);
+        )
+        .unwrap();
+        assert_eq!(result.canonical_state, 66);
         assert!(!result.evidence[1].output_equal);
         assert!(result.evidence[0].output_equal);
+        assert!(result.evidence[2].output_equal);
     }
 
     #[test]
     fn invalid_cone_and_refresh_failure_are_fail_closed() {
-        let invalid = run_sequential_probe(0_u8, &[(2, 3)], |_, _| {}, Ok, |_| Ok(()), Ok, |a, b| a == b);
+        let invalid = run_sequential_probe(
+            0_u8,
+            &[(2, 3)],
+            |_, _| {},
+            |s| Ok(*s),
+            |_| Ok(()),
+            |s| Ok(*s),
+            |a, b| a == b,
+        );
         assert_eq!(invalid, Err(SequenceError::InvalidCone));
-        let failure = run_sequential_probe(0_u8, &[(2, 1)], |_, _| {}, Ok, |_| Err(SequenceError::CacheFailed), Ok, |a, b| a == b);
+        let failure = run_sequential_probe(
+            0_u8,
+            &[(2, 1)],
+            |_, _| {},
+            |s| Ok(*s),
+            |_| Err(SequenceError::CacheFailed),
+            |s| Ok(*s),
+            |a, b| a == b,
+        );
         assert_eq!(failure, Err(SequenceError::CacheFailed));
     }
 
     #[test]
     fn malformed_or_unmeasured_cones_never_admit_incremental() {
         let base = StepEvidence {
-            revision: 1, gates: 100, cone_gates: 10,
-            full_ns: 100, cache_refresh_ns: 1, incremental_ns: 1,
-            output_equal: true, decision_equal: true,
-            incremental_first: false, vm_hwm_kib: Some(100),
+            revision: 1,
+            gates: 100,
+            cone_gates: 10,
+            full_ns: 100,
+            cache_refresh_ns: 1,
+            incremental_ns: 1,
+            output_equal: true,
+            decision_equal: true,
+            incremental_first: false,
+            vm_hwm_kib: Some(100),
         };
         assert!(base.admissible(100));
         for (gates, cone_gates, full_ns) in [(0, 0, 100), (100, 101, 100), (100, 10, 0)] {
-            let invalid = StepEvidence { gates, cone_gates, full_ns, ..base };
+            let invalid = StepEvidence {
+                gates,
+                cone_gates,
+                full_ns,
+                ..base
+            };
             assert!(!invalid.admissible(100));
         }
-        assert!(!StepEvidence { vm_hwm_kib: None, ..base }.admissible(100));
-        assert!(!StepEvidence { output_equal: false, ..base }.admissible(100));
+        assert!(!StepEvidence {
+            vm_hwm_kib: None,
+            ..base
+        }
+        .admissible(100));
+        assert!(!StepEvidence {
+            output_equal: false,
+            ..base
+        }
+        .admissible(100));
     }
 
     #[test]
     fn admission_requires_memory_and_total_cost() {
-        let mut e = StepEvidence { revision: 1, gates: 10, cone_gates: 2, full_ns: 100, cache_refresh_ns: 40, incremental_ns: 59, output_equal: true, decision_equal: true, incremental_first: false, vm_hwm_kib: Some(100) };
+        let mut e = StepEvidence {
+            revision: 1,
+            gates: 10,
+            cone_gates: 2,
+            full_ns: 100,
+            cache_refresh_ns: 40,
+            incremental_ns: 59,
+            output_equal: true,
+            decision_equal: true,
+            incremental_first: false,
+            vm_hwm_kib: Some(100),
+        };
         assert!(e.admissible(100));
         e.incremental_ns = 60;
         assert!(!e.admissible(100));

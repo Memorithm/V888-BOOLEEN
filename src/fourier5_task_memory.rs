@@ -152,11 +152,21 @@ impl TaskHeadBank {
             return Err(HeadError::InvalidShape);
         }
         let old = self.heads[task];
+        let train_total: u64 = train
+            .iter()
+            .map(|batch| u64::from(batch.observed.count_ones()))
+            .sum();
         let mut best: Option<(u64, u8, bool)> = None;
         let mut tested = 0;
         for mask in 1..=31_u8 {
-            for phase in [false, true] {
-                let correct: u64 = train.iter().map(|b| matches(b, mask, phase)).sum();
+            // One unit circle and zero bias give a score of +1 or -1. Flipping
+            // its phase complements every prediction, including masked lanes.
+            // Keep the original candidate order and tie-breaking rules.
+            let phase_zero_correct: u64 = train.iter().map(|b| matches(b, mask, false)).sum();
+            for (phase, correct) in [
+                (false, phase_zero_correct),
+                (true, train_total - phase_zero_correct),
+            ] {
                 tested += 1;
                 if best.is_none_or(|(score, _, _)| correct > score)
                     || best.is_some_and(|(score, _, _)| {
@@ -178,10 +188,7 @@ impl TaskHeadBank {
         Ok(HeadFit {
             task,
             train_correct: correct,
-            train_total: train
-                .iter()
-                .map(|batch| u64::from(batch.observed.count_ones()))
-                .sum(),
+            train_total,
             candidates_tested: tested,
             changed,
             revision,
@@ -262,6 +269,54 @@ impl TaskHeadBank {
 mod tests {
     use super::*;
 
+    // Evaluate both phases independently, as before paired scoring. Select the
+    // global maximum, then apply the old-head/first-candidate tie rules without
+    // relying on the production streaming selection loop.
+    fn assert_matches_independent_scores(train: &[TaskBatch], old: Option<Head>) {
+        let scored: Vec<_> = (1..=31_u8)
+            .flat_map(|mask| {
+                [false, true].map(|phase| {
+                    let correct: u64 = train.iter().map(|b| matches(b, mask, phase)).sum();
+                    (correct, mask, phase)
+                })
+            })
+            .collect();
+        let maximum = scored.iter().map(|&(score, _, _)| score).max().unwrap();
+        let &(_, mask, phase) = scored
+            .iter()
+            .find(|&&(score, mask, phase)| {
+                score == maximum && old.is_some_and(|h| (h.mask, h.phase) == (mask, phase))
+            })
+            .or_else(|| scored.iter().find(|&&(score, _, _)| score == maximum))
+            .unwrap();
+        let changed = old.is_none_or(|h| (h.mask, h.phase) != (mask, phase));
+        let revision = old.map_or(1, |h| h.revision.saturating_add(u64::from(changed)));
+        let mut bank = TaskHeadBank::new(1, 0, [0, 1, 2, 3, 4]).unwrap();
+        bank.heads[0] = old;
+        assert_eq!(
+            bank.fit(0, train),
+            Ok(HeadFit {
+                task: 0,
+                train_correct: maximum,
+                train_total: train
+                    .iter()
+                    .map(|b| u64::from(b.observed.count_ones()))
+                    .sum(),
+                candidates_tested: 62,
+                changed,
+                revision,
+            })
+        );
+        assert_eq!(
+            bank.heads[0],
+            Some(Head {
+                mask,
+                phase,
+                revision,
+            })
+        );
+    }
+
     fn batch(mask: u8, phase: bool, seed: u64) -> TaskBatch {
         let mut x = seed;
         let features = std::array::from_fn(|_| {
@@ -319,5 +374,71 @@ mod tests {
         );
         assert!(bank.model(1).unwrap().is_none());
         assert_eq!(bank.revision(1), Ok(0));
+    }
+
+    #[test]
+    fn paired_phases_preserve_full_partial_and_noisy_training() {
+        for mask in 1..=31_u8 {
+            for phase in [false, true] {
+                for kind in 0..3 {
+                    let mut train = [
+                        batch(mask, phase, 42 + u64::from(mask)),
+                        batch(mask, phase, 137 + u64::from(mask)),
+                        TaskBatch {
+                            features: [u64::MAX; CIRCLES],
+                            labels: u64::MAX,
+                            observed: 0,
+                        },
+                    ];
+                    if kind != 0 {
+                        train[0].observed = 0xaaaa_aaaa_aaaa_aaaa;
+                        train[1].observed = 0x0102_0408_1020_4080;
+                    }
+                    if kind == 2 {
+                        train[0].labels ^= 0x9696_9696_9696_9696;
+                        train[1].labels ^= 0x3c3c_3c3c_3c3c_3c3c;
+                    }
+                    for old in [
+                        None,
+                        Some(Head {
+                            mask,
+                            phase: !phase,
+                            revision: u64::MAX,
+                        }),
+                    ] {
+                        assert_matches_independent_scores(&train, old);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn paired_phase_ties_keep_the_old_head_or_first_candidate() {
+        // The same inputs with opposite labels give every candidate the same
+        // score. Exercise both orientations and all old heads, including a
+        // single observed lane and a partial mask rather than only full lots.
+        for observed in [u64::MAX, 0x0102_0408_1020_4080, 1] {
+            let mut first = batch(13, false, 2026);
+            first.observed = observed;
+            let second = TaskBatch {
+                labels: !first.labels,
+                ..first
+            };
+            let train = [first, second];
+            assert_matches_independent_scores(&train, None);
+            for mask in 1..=31_u8 {
+                for phase in [false, true] {
+                    assert_matches_independent_scores(
+                        &train,
+                        Some(Head {
+                            mask,
+                            phase,
+                            revision: 7,
+                        }),
+                    );
+                }
+            }
+        }
     }
 }

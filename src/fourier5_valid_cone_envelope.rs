@@ -90,7 +90,9 @@ impl FrozenConePolicy {
             if safe && max_incremental_total_ns < u128::from(min_full_ns) {
                 let mut counts = BTreeMap::new();
                 for sample in &samples {
-                    *counts.entry((sample.gates, sample.cone_gates)).or_insert(0usize) += 1;
+                    *counts
+                        .entry((sample.gates, sample.cone_gates))
+                        .or_insert(0usize) += 1;
                 }
                 let supported = counts
                     .into_iter()
@@ -103,11 +105,7 @@ impl FrozenConePolicy {
                     cone_class,
                     ConeEnvelope {
                         cone_class,
-                        max_cone_gates: samples
-                            .iter()
-                            .map(|s| s.cone_gates)
-                            .max()
-                            .unwrap_or(0),
+                        max_cone_gates: samples.iter().map(|s| s.cone_gates).max().unwrap_or(0),
                         min_gates: samples.iter().map(|s| s.gates).min().unwrap_or(0),
                         max_gates: samples.iter().map(|s| s.gates).max().unwrap_or(0),
                         min_full_ns,
@@ -184,18 +182,20 @@ impl FrozenConePolicy {
                 .unwrap_or(u128::MAX);
             // Checked arithmetic: overflow must reject, never admit.
             let conservative_cost = max_incremental.checked_mul(100);
-            let permitted_cost = u128::from(min_full)
-                .checked_mul(u128::from(100 - margin_percent));
+            let permitted_cost = u128::from(min_full).checked_mul(u128::from(100 - margin_percent));
             if !matches!((conservative_cost, permitted_cost), (Some(cost), Some(limit)) if cost < limit)
                 || rows.iter().any(|r| {
                     !r.oracle_equal
                         || !r.decision_equal
-                        || !r.vm_hwm_kib.is_some_and(|m| m <= memory_limit_kib)
+                        || r.vm_hwm_kib.is_none_or(|m| m > memory_limit_kib)
                 })
             {
                 continue;
             }
-            observed_geometry.entry(class).or_default().insert((gates, cone));
+            observed_geometry
+                .entry(class)
+                .or_default()
+                .insert((gates, cone));
             let envelope = envelopes.entry(class).or_insert(ConeEnvelope {
                 cone_class: class,
                 max_cone_gates: cone,
@@ -213,7 +213,10 @@ impl FrozenConePolicy {
                 envelope.max_incremental_total_ns.max(max_incremental);
             envelope.samples += rows.len();
         }
-        Ok(Self { envelopes, observed_geometry })
+        Ok(Self {
+            envelopes,
+            observed_geometry,
+        })
     }
 
     /// Require independent VALID seeds for every admitted geometry. Repeated
@@ -231,22 +234,34 @@ impl FrozenConePolicy {
         let mut seeds: BTreeMap<(u32, u64, u64), BTreeSet<u64>> = BTreeMap::new();
         let mut rows = Vec::with_capacity(valid.len());
         for &(seed, observation) in valid {
-            seeds.entry((observation.cone_class, observation.gates, observation.cone_gates))
+            seeds
+                .entry((
+                    observation.cone_class,
+                    observation.gates,
+                    observation.cone_gates,
+                ))
                 .or_default()
                 .insert(seed);
             rows.push(observation);
         }
         let mut policy = Self::calibrate_stratified_with_margin(
-            &rows, min_distinct_seeds, memory_limit_kib, margin_percent,
+            &rows,
+            min_distinct_seeds,
+            memory_limit_kib,
+            margin_percent,
         )?;
         for (&class, geometry) in &mut policy.observed_geometry {
             geometry.retain(|&(gates, cone)| {
-                seeds.get(&(class, gates, cone))
+                seeds
+                    .get(&(class, gates, cone))
                     .is_some_and(|unique| unique.len() >= min_distinct_seeds)
             });
         }
         policy.envelopes.retain(|class, _| {
-            policy.observed_geometry.get(class).is_some_and(|g| !g.is_empty())
+            policy
+                .observed_geometry
+                .get(class)
+                .is_some_and(|g| !g.is_empty())
         });
         Ok(policy)
     }
@@ -262,9 +277,10 @@ impl FrozenConePolicy {
                 && cone_gates > 0
                 && cone_gates <= gates
                 && cone_gates <= e.max_cone_gates
-                && self.observed_geometry.get(&cone_class).is_some_and(|geometry| {
-                    geometry.contains(&(gates, cone_gates))
-                })
+                && self
+                    .observed_geometry
+                    .get(&cone_class)
+                    .is_some_and(|geometry| geometry.contains(&(gates, cone_gates)))
         })
     }
 
@@ -313,7 +329,11 @@ pub struct SequentialCacheTracker {
 
 impl SequentialCacheTracker {
     pub fn new() -> Self {
-        Self { generation: 0, verified_generation: None, exhausted: false }
+        Self {
+            generation: 0,
+            verified_generation: None,
+            exhausted: false,
+        }
     }
 
     /// A mutation is accepted only when the generation can advance.
@@ -355,7 +375,11 @@ impl SequentialCacheTracker {
             SequentialRoute::Full
         } else {
             policy.route_sequential(
-                cone_class, gates, cone_gates, self.generation, self.verified_generation,
+                cone_class,
+                gates,
+                cone_gates,
+                self.generation,
+                self.verified_generation,
             )
         }
     }
@@ -370,7 +394,10 @@ pub struct GeometryBoundCache {
 
 impl GeometryBoundCache {
     pub fn new() -> Self {
-        Self { tracker: SequentialCacheTracker::new(), verified_geometry: None }
+        Self {
+            tracker: SequentialCacheTracker::new(),
+            verified_geometry: None,
+        }
     }
 
     pub fn accept_mutation(&mut self) -> Result<u64, CalibrationError> {
@@ -411,11 +438,15 @@ impl GeometryBoundCache {
 }
 
 impl Default for GeometryBoundCache {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Default for SequentialCacheTracker {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[cfg(test)]
@@ -424,38 +455,51 @@ mod tests {
 
     #[test]
     fn transactional_cache_tracker_oracle_after_sequential_mutations() {
-        let policy = FrozenConePolicy::calibrate_stratified(
-            &[sample(1, 61), sample(2, 61)], 2, 2048,
-        ).unwrap();
+        let policy =
+            FrozenConePolicy::calibrate_stratified(&[sample(1, 61), sample(2, 61)], 2, 2048)
+                .unwrap();
         let mut tracker = SequentialCacheTracker::new();
         assert_eq!(tracker.route(&policy, 61, 100, 10), SequentialRoute::Full);
         assert!(tracker.confirm_rebuild(true));
-        assert_eq!(tracker.route(&policy, 61, 100, 10), SequentialRoute::Incremental);
+        assert_eq!(
+            tracker.route(&policy, 61, 100, 10),
+            SequentialRoute::Incremental
+        );
         for generation in 1..=4 {
             assert_eq!(tracker.accept_mutation(), Ok(generation));
             assert_eq!(tracker.route(&policy, 61, 100, 10), SequentialRoute::Full);
             assert!(!tracker.confirm_rebuild(false));
             assert_eq!(tracker.route(&policy, 61, 100, 10), SequentialRoute::Full);
             assert!(tracker.confirm_rebuild(true));
-            assert_eq!(tracker.route(&policy, 61, 100, 10), SequentialRoute::Incremental);
+            assert_eq!(
+                tracker.route(&policy, 61, 100, 10),
+                SequentialRoute::Incremental
+            );
             assert_eq!(tracker.route(&policy, 61, 100, 11), SequentialRoute::Full);
         }
     }
 
     #[test]
     fn transactional_cache_tracker_fails_closed_on_generation_overflow() {
-        let policy = FrozenConePolicy::calibrate_stratified(
-            &[sample(1, 62), sample(2, 62)], 2, 2048,
-        ).unwrap();
+        let policy =
+            FrozenConePolicy::calibrate_stratified(&[sample(1, 62), sample(2, 62)], 2, 2048)
+                .unwrap();
         let mut tracker = SequentialCacheTracker {
-            generation: u64::MAX, verified_generation: Some(u64::MAX), exhausted: false,
+            generation: u64::MAX,
+            verified_generation: Some(u64::MAX),
+            exhausted: false,
         };
-        assert_eq!(tracker.accept_mutation(), Err(CalibrationError::GenerationExhausted));
+        assert_eq!(
+            tracker.accept_mutation(),
+            Err(CalibrationError::GenerationExhausted)
+        );
         assert!(!tracker.confirm_rebuild(true));
         assert_eq!(tracker.route(&policy, 62, 100, 10), SequentialRoute::Full);
-        assert_eq!(tracker.accept_mutation(), Err(CalibrationError::GenerationExhausted));
+        assert_eq!(
+            tracker.accept_mutation(),
+            Err(CalibrationError::GenerationExhausted)
+        );
     }
-
 
     #[test]
     fn independent_seed_replicate_oracle() {
@@ -468,8 +512,12 @@ mod tests {
         let mut divergent = sample(2, 52);
         divergent.decision_equal = false;
         let policy = FrozenConePolicy::calibrate_seed_replicated(
-            &[(7, sample(1, 52)), (8, divergent)], 2, 2048, 0,
-        ).unwrap();
+            &[(7, sample(1, 52)), (8, divergent)],
+            2,
+            2048,
+            0,
+        )
+        .unwrap();
         assert!(!policy.admits(52, 100, 10));
     }
 
@@ -484,13 +532,26 @@ mod tests {
                 for cone in [0_u64, 10, 11] {
                     let expected = cache_generation == Some(circuit_generation) && cone == 10;
                     assert_eq!(
-                        policy.route_sequential(44, 100, cone, circuit_generation, cache_generation),
-                        if expected { SequentialRoute::Incremental } else { SequentialRoute::Full },
+                        policy.route_sequential(
+                            44,
+                            100,
+                            cone,
+                            circuit_generation,
+                            cache_generation
+                        ),
+                        if expected {
+                            SequentialRoute::Incremental
+                        } else {
+                            SequentialRoute::Full
+                        },
                     );
                 }
             }
         }
-        assert_eq!(policy.route_sequential(44, 101, 10, 9, Some(9)), SequentialRoute::Full);
+        assert_eq!(
+            policy.route_sequential(44, 101, 10, 9, Some(9)),
+            SequentialRoute::Full
+        );
     }
 
     #[test]
@@ -502,14 +563,20 @@ mod tests {
         let policy = FrozenConePolicy::calibrate_stratified(&[a, b], 1, 2048).unwrap();
         let mut cache = GeometryBoundCache::new();
         assert!(cache.confirm_rebuild(77, 100, 10, true));
-        assert_eq!(cache.route(&policy, 77, 100, 10), SequentialRoute::Incremental);
+        assert_eq!(
+            cache.route(&policy, 77, 100, 10),
+            SequentialRoute::Incremental
+        );
         assert_eq!(cache.route(&policy, 77, 100, 11), SequentialRoute::Full);
         cache.accept_mutation().unwrap();
         assert_eq!(cache.route(&policy, 77, 100, 10), SequentialRoute::Full);
         assert!(!cache.confirm_rebuild(77, 100, 11, false));
         assert_eq!(cache.route(&policy, 77, 100, 11), SequentialRoute::Full);
         assert!(cache.confirm_rebuild(77, 100, 11, true));
-        assert_eq!(cache.route(&policy, 77, 100, 11), SequentialRoute::Incremental);
+        assert_eq!(
+            cache.route(&policy, 77, 100, 11),
+            SequentialRoute::Incremental
+        );
         assert_eq!(cache.route(&policy, 77, 100, 10), SequentialRoute::Full);
     }
 
@@ -545,7 +612,8 @@ mod tests {
         rows[1].incremental_ns = 40;
         // Independent integer oracle: worst 60ns, fastest Full 100ns.
         for margin in [0u8, 20, 39, 40, 41, 99] {
-            let policy = FrozenConePolicy::calibrate_stratified_with_margin(&rows, 2, 2048, margin).unwrap();
+            let policy =
+                FrozenConePolicy::calibrate_stratified_with_margin(&rows, 2, 2048, margin).unwrap();
             assert_eq!(policy.admits(31, 100, 10), margin < 40, "margin={margin}");
         }
         assert_eq!(
@@ -560,13 +628,22 @@ mod tests {
         rows[1].full_ns = 70;
         rows[1].refresh_ns = 20;
         rows[1].incremental_ns = 40;
-        assert!(!FrozenConePolicy::calibrate_stratified_with_margin(&rows, 2, 2048, 20)
-            .unwrap().admits(32, 100, 10));
-        assert!(FrozenConePolicy::calibrate_stratified_with_margin(&rows, 2, 2048, 10)
-            .unwrap().admits(32, 100, 10));
+        assert!(
+            !FrozenConePolicy::calibrate_stratified_with_margin(&rows, 2, 2048, 20)
+                .unwrap()
+                .admits(32, 100, 10)
+        );
+        assert!(
+            FrozenConePolicy::calibrate_stratified_with_margin(&rows, 2, 2048, 10)
+                .unwrap()
+                .admits(32, 100, 10)
+        );
         rows[1].incremental_ns = u64::MAX;
-        assert!(!FrozenConePolicy::calibrate_stratified_with_margin(&rows, 2, 2048, 0)
-            .unwrap().admits(32, 100, 10));
+        assert!(
+            !FrozenConePolicy::calibrate_stratified_with_margin(&rows, 2, 2048, 0)
+                .unwrap()
+                .admits(32, 100, 10)
+        );
     }
 
     #[test]

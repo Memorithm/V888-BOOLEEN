@@ -176,9 +176,15 @@ mod tests {
                 denominator: 0,
             },
         ] {
-            assert_eq!(SequentialBreaker::new(bad, 2048).state(), BreakerState::FullOnly);
+            assert_eq!(
+                SequentialBreaker::new(bad, 2048).state(),
+                BreakerState::FullOnly
+            );
         }
-        assert_eq!(SequentialBreaker::new(margin, 0).state(), BreakerState::FullOnly);
+        assert_eq!(
+            SequentialBreaker::new(margin, 0).state(),
+            BreakerState::FullOnly
+        );
     }
 
     #[test]

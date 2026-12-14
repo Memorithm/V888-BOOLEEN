@@ -14,7 +14,9 @@ fn proc_status_kib(field: &str) -> Option<u64> {
 }
 
 fn throughput(steps: usize, nanoseconds: u128) -> f64 {
-    if nanoseconds == 0 { return 0.0; }
+    if nanoseconds == 0 {
+        return 0.0;
+    }
     (steps as f64) * 1_000_000_000.0 / (nanoseconds as f64)
 }
 
@@ -38,13 +40,19 @@ impl WorkloadTiming {
     }
     // Nearest-rank p95: no interpolation, saturating arithmetic, conservative tie.
     fn tail_preferred_engine(&self) -> &'static str {
-        if self.pairs_ns.len() < 20 { return "Full"; }
+        if self.pairs_ns.len() < 20 {
+            return "Full";
+        }
         let mut full = self.pairs_ns.iter().map(|p| p.0).collect::<Vec<_>>();
         let mut inc = self.pairs_ns.iter().map(|p| p.1).collect::<Vec<_>>();
         full.sort_unstable();
         inc.sort_unstable();
         let rank = (full.len().saturating_mul(95).saturating_add(99) / 100).saturating_sub(1);
-        if inc[rank] < full[rank] { "Incremental" } else { "Full" }
+        if inc[rank] < full[rank] {
+            "Incremental"
+        } else {
+            "Full"
+        }
     }
     // TRAIN-only conservative calibration: require both lower total cost and
     // lower nearest-rank p95 on paired samples. A tie or insufficient evidence
@@ -71,7 +79,11 @@ fn frozen_policy_cost(policy: &[&str; 3], buckets: &[WorkloadTiming; 3]) -> (u12
     let mut full = 0u128;
     let mut oracle = 0u128;
     for (choice, bucket) in policy.iter().zip(buckets.iter()) {
-        chosen += if *choice == "Incremental" { bucket.incremental_ns } else { bucket.full_ns };
+        chosen += if *choice == "Incremental" {
+            bucket.incremental_ns
+        } else {
+            bucket.full_ns
+        };
         full += bucket.full_ns;
         oracle += bucket.full_ns.min(bucket.incremental_ns);
     }
@@ -81,9 +93,12 @@ fn frozen_policy_cost(policy: &[&str; 3], buckets: &[WorkloadTiming; 3]) -> (u12
 // Last-write-wins semantics without allocating/copying the entire input vector.
 fn batch_is_noop(inputs: &[bool], changes: &[(usize, bool)]) -> bool {
     changes.iter().enumerate().all(|(position, &(index, _))| {
-        let final_value = changes[position + 1..].iter()
-            .rev().find(|(later, _)| *later == index)
-            .map(|(_, value)| *value).unwrap_or(changes[position].1);
+        let final_value = changes[position + 1..]
+            .iter()
+            .rev()
+            .find(|(later, _)| *later == index)
+            .map(|(_, value)| *value)
+            .unwrap_or(changes[position].1);
         inputs[index] == final_value
     })
 }
@@ -103,8 +118,14 @@ fn circuit(width: usize) -> Vec<Gate> {
 
 fn main() {
     let args = std::env::args().collect::<Vec<_>>();
-    let width = args.get(1).and_then(|s| s.parse::<usize>().ok()).unwrap_or(1024);
-    let steps = args.get(2).and_then(|s| s.parse::<usize>().ok()).unwrap_or(256);
+    let width = args
+        .get(1)
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(1024);
+    let steps = args
+        .get(2)
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(256);
     if !(2..=100_000).contains(&width) || !(1..=10_000).contains(&steps) {
         eprintln!("width must be 2..=100000; steps 1..=10000");
         std::process::exit(2);
@@ -124,7 +145,7 @@ fn main() {
         let mut split_full = 0u128;
         let mut split_inc = 0u128;
         let mut split_noop_batches = 0usize;
-        let mut workload = [WorkloadTiming::default(); 3];
+        let mut workload: [WorkloadTiming; 3] = std::array::from_fn(|_| WorkloadTiming::default());
         let rss_start_kib = proc_status_kib("VmRSS:");
         let hwm_start_kib = proc_status_kib("VmHWM:");
         for step in 0..steps {
@@ -133,7 +154,13 @@ fn main() {
             rng ^= rng << 17;
             let index = (rng as usize) % width;
             // Nonhomogeneous bursts, including repeated writes and no-ops.
-            let workload_class = if step % 17 == 0 { 2 } else if step % 7 == 0 { 1 } else { 0 };
+            let workload_class = if step % 17 == 0 {
+                2
+            } else if step % 7 == 0 {
+                1
+            } else {
+                0
+            };
             let changes = if step % 17 == 0 {
                 vec![(index, true), (index, false), ((index + 1) % width, true)]
             } else if step % 7 == 0 {
@@ -142,12 +169,16 @@ fn main() {
                 vec![(index, (rng & 1) != 0)]
             };
             let unchanged = batch_is_noop(full.inputs(), &changes);
-            if unchanged { split_noop_batches += 1; }
+            if unchanged {
+                split_noop_batches += 1;
+            }
             // Alternate execution order to avoid a systematic first-run advantage.
             let (elapsed_full, elapsed_inc, evaluated) = if step % 2 == 0 {
                 let start = Instant::now();
                 let mut next_inputs = full.inputs().to_vec();
-                for &(i, value) in &changes { next_inputs[i] = value; }
+                for &(i, value) in &changes {
+                    next_inputs[i] = value;
+                }
                 full = ExactSequentialCache::new(gates.clone(), next_inputs).unwrap();
                 let full_ns = start.elapsed().as_nanos();
                 let start = Instant::now();
@@ -159,13 +190,23 @@ fn main() {
                 let inc_ns = start.elapsed().as_nanos();
                 let start = Instant::now();
                 let mut next_inputs = full.inputs().to_vec();
-                for &(i, value) in &changes { next_inputs[i] = value; }
+                for &(i, value) in &changes {
+                    next_inputs[i] = value;
+                }
                 full = ExactSequentialCache::new(gates.clone(), next_inputs).unwrap();
                 (start.elapsed().as_nanos(), inc_ns, evaluated)
             };
             // Full oracle uses the final input state and a complete rebuild.
-            assert_eq!(full.inputs(), incremental.inputs(), "split={split} step={step}");
-            assert_eq!(full.values(), incremental.values(), "split={split} step={step}");
+            assert_eq!(
+                full.inputs(),
+                incremental.inputs(),
+                "split={split} step={step}"
+            );
+            assert_eq!(
+                full.values(),
+                incremental.values(),
+                "split={split} step={step}"
+            );
             split_full += elapsed_full;
             split_inc += elapsed_inc;
             total_evaluated += evaluated;
@@ -176,7 +217,11 @@ fn main() {
                 frozen_train_policy[index] = timing.calibrated_engine();
             }
         }
-        for (class_index, (class, timing)) in ["single", "forced_false", "burst"].iter().zip(workload.iter()).enumerate() {
+        for (class_index, (class, timing)) in ["single", "forced_false", "burst"]
+            .iter()
+            .zip(workload.iter())
+            .enumerate()
+        {
             println!(
                 "split={split} workload={class} samples={} full_ns={} incremental_ns={} evaluated={} preferred={} p95_preferred={} train_frozen={} full_updates_per_sec={:.2} incremental_updates_per_sec={:.2}",
                 timing.samples, timing.full_ns, timing.incremental_ns, timing.evaluated,
@@ -185,7 +230,8 @@ fn main() {
                 throughput(timing.samples, timing.incremental_ns)
             );
         }
-        let (chosen_ns, baseline_full_ns, hindsight_oracle_ns) = frozen_policy_cost(&frozen_train_policy, &workload);
+        let (chosen_ns, baseline_full_ns, hindsight_oracle_ns) =
+            frozen_policy_cost(&frozen_train_policy, &workload);
         println!("split={split} frozen_policy_ns={chosen_ns} full_baseline_ns={baseline_full_ns} hindsight_oracle_ns={hindsight_oracle_ns} regret_vs_full_ns={} regret_vs_oracle_ns={}",
             chosen_ns as i128 - baseline_full_ns as i128,
             chosen_ns.saturating_sub(hindsight_oracle_ns));
@@ -223,7 +269,7 @@ mod tests {
     }
     #[test]
     fn workload_timing_partition_accounting_is_exact() {
-        let mut buckets = [WorkloadTiming::default(); 3];
+        let mut buckets: [WorkloadTiming; 3] = std::array::from_fn(|_| WorkloadTiming::default());
         for (index, full, incremental) in [(0, 10, 5), (2, 20, 25), (1, 30, 10), (2, 40, 35)] {
             buckets[index].record(full, incremental, 1);
         }
@@ -234,7 +280,9 @@ mod tests {
     #[test]
     fn p95_policy_rejects_small_samples_and_tail_regression() {
         let mut t = WorkloadTiming::default();
-        for _ in 0..19 { t.record(100, 1, 1); }
+        for _ in 0..19 {
+            t.record(100, 1, 1);
+        }
         assert_eq!(t.tail_preferred_engine(), "Full");
         t.record(100, 1000, 1);
         // At n=20, nearest-rank p95 is index 18; one outlier is not p95.
@@ -245,13 +293,17 @@ mod tests {
     #[test]
     fn p95_policy_handles_ties_and_zero_cost() {
         let mut t = WorkloadTiming::default();
-        for _ in 0..20 { t.record(0, 0, 0); }
+        for _ in 0..20 {
+            t.record(0, 0, 0);
+        }
         assert_eq!(t.tail_preferred_engine(), "Full");
     }
     #[test]
     fn calibrated_policy_requires_mean_and_tail_improvement() {
         let mut t = WorkloadTiming::default();
-        for _ in 0..19 { t.record(100, 1, 0); }
+        for _ in 0..19 {
+            t.record(100, 1, 0);
+        }
         assert_eq!(t.calibrated_engine(), "Full");
         t.record(100, 1, 0);
         assert_eq!(t.calibrated_engine(), "Incremental");
@@ -260,7 +312,9 @@ mod tests {
         t.record(100, 1_000, 0);
         assert_eq!(t.calibrated_engine(), "Full");
         let mut tied = WorkloadTiming::default();
-        for _ in 0..20 { tied.record(100, 100, 0); }
+        for _ in 0..20 {
+            tied.record(100, 100, 0);
+        }
         assert_eq!(tied.calibrated_engine(), "Full");
     }
     #[test]
@@ -276,10 +330,16 @@ mod tests {
     #[test]
     fn last_write_wins_noop_matches_independent_state_replay() {
         let state = [false, true, false];
-        for changes in [vec![(0, true), (0, false)], vec![(1, false), (1, true)],
-                        vec![(0, true), (2, true)], vec![(1, false), (1, false)]] {
+        for changes in [
+            vec![(0, true), (0, false)],
+            vec![(1, false), (1, true)],
+            vec![(0, true), (2, true)],
+            vec![(1, false), (1, false)],
+        ] {
             let mut reference = state;
-            for &(i, value) in &changes { reference[i] = value; }
+            for &(i, value) in &changes {
+                reference[i] = value;
+            }
             assert_eq!(batch_is_noop(&state, &changes), reference == state);
         }
         assert!(batch_is_noop(&state, &[]));
@@ -299,8 +359,14 @@ mod tests {
         let mut inc = ExactSequentialCache::new(gates.clone(), vec![false; 17]).unwrap();
         let mut state = vec![false; 17];
         for step in 0..70 {
-            let edits = [(step % 17, true), (step % 17, step % 3 == 0), ((step + 5) % 17, step % 2 == 0)];
-            for &(i, value) in &edits { state[i] = value; }
+            let edits = [
+                (step % 17, true),
+                (step % 17, step % 3 == 0),
+                ((step + 5) % 17, step % 2 == 0),
+            ];
+            for &(i, value) in &edits {
+                state[i] = value;
+            }
             inc.update_inputs_atomic(&edits).unwrap();
             let full = ExactSequentialCache::new(gates.clone(), state.clone()).unwrap();
             assert_eq!(inc.inputs(), full.inputs());
